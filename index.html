@@ -616,13 +616,13 @@
                     if (station) {
                         renderAirReading('pm10', station.pm10, [30, 80, 150]);
                         renderAirReading('pm25', station.pm25, [15, 35, 75]);
-                        airStatus.textContent = `서버에서 가져온 에어코리아 실측값 · ${station.name} 측정소 ${calculateHaversine(lat, lng, station.lat, station.lng).toFixed(1)} km · 측정 ${station.time.slice(0, 16).replace('T', ' ')} (한국 시각) · 조회 ${checkedAt()}`;
+                        airStatus.textContent = `서버에서 가져온 에어코리아 실측값${station.via ? ' · ' + station.via + ' 경유' : ''} · ${station.name} 측정소 ${calculateHaversine(lat, lng, station.lat, station.lng).toFixed(1)} km · 측정 ${station.time.slice(0, 16).replace('T', ' ')} (한국 시각) · 조회 ${checkedAt()}`;
                         link.textContent = '한국환경공단 에어코리아 · 측정값';
                         link.href = 'https://www.airkorea.or.kr/web/irsttRealSearch';
                         source.hidden = false;
                         airStatus.dataset.loaded = 'true';
                         setSiteTime('air-updated-at', new Date(), deviceTimeFormat);
-                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 서버에서 가져온 에어코리아 실측 · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
+                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 서버에서 가져온 에어코리아 실측${station.via ? ' · ' + station.via + ' 경유' : ''} · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
                         return;
                     }
                 }
@@ -660,19 +660,24 @@
     }
 
     async function fetchAirKoreaStation(lat, lng, signal) {
+        let stations;
         try {
-            const stations = await fetchJson(
+            stations = await fetchJson(
                 'https://raw.githubusercontent.com/jeongsooooo-creator/travel-information/airkorea-data/airkorea.json',
                 AbortSignal.any([signal, AbortSignal.timeout(5000)]),
                 { cache: 'no-store' }
             );
-            let closest = null;
-            let nearestDistance = 25;
-            const now = Date.now();
-            for (const station of stations) {
-                const age = now - Date.parse(station.time);
+            if (!Array.isArray(stations)) return null;
+        } catch {
+            return null;
+        }
+        const choose = candidates => {
+            let closest = null, nearestDistance = 25;
+            for (const station of candidates) {
+                const age = Date.now() - Date.parse(station.time);
                 if (!Number.isFinite(age) || age < -600000 || age > 3 * 3600000 ||
-                    ![station.lat, station.lng, station.pm10, station.pm25].every(Number.isFinite)) continue;
+                    ![station.lat, station.lng, station.pm10, station.pm25].every(Number.isFinite) ||
+                    station.pm10 < 0 || station.pm25 < 0) continue;
                 const distance = calculateHaversine(lat, lng, station.lat, station.lng);
                 if (distance <= nearestDistance) {
                     closest = station;
@@ -680,6 +685,33 @@
                 }
             }
             return closest;
+        };
+        const current = choose(stations);
+        if (current || signal.aborted) return current;
+
+        // The environment dashboard provides Busan readings; the saved station list
+        // supplies coordinates only, never the stale pollutant values.
+        const nearby = stations.filter(station =>
+            Number.isFinite(station.lat) && Number.isFinite(station.lng) &&
+            station.lat >= 35 && station.lat <= 35.4 &&
+            station.lng >= 128.7 && station.lng <= 129.4 &&
+            calculateHaversine(lat, lng, station.lat, station.lng) <= 25);
+        if (!nearby.length) return null;
+        try {
+            const data = await fetchJson(
+                'https://environment-busan-public.jeongsooooo.chatgpt.site/api/air',
+                AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+                { cache: 'no-store' }
+            );
+            if (!Array.isArray(data.stations) || data.region !== '부산') return null;
+            const candidates = data.stations.flatMap(reading => {
+                const matches = nearby.filter(station => station.name === reading.station);
+                if (matches.length !== 1 || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(reading.time)) return [];
+                return [{ name: reading.station, lat: matches[0].lat, lng: matches[0].lng,
+                    pm10: reading.pm10, pm25: reading.pm25,
+                    time: reading.time.replace(' ', 'T') + ':00+09:00', via: '환경 한눈에' }];
+            });
+            return choose(candidates);
         } catch {
             return null;
         }
