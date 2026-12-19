@@ -15,7 +15,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Collect public observations
@@ -31,10 +31,12 @@ jobs:
           import json
           import math
           import os
+          import time
+          from http.client import HTTPException
           from collections import defaultdict
           from datetime import datetime, timedelta, timezone
           from pathlib import Path
-          from urllib.error import HTTPError
+          from urllib.error import HTTPError, URLError
           from urllib.parse import unquote, urlencode
           from urllib.request import urlopen
 
@@ -43,20 +45,31 @@ jobs:
               while True:
                   query = urlencode(dict(parameters, serviceKey=unquote(os.environ["AIRKOREA_SERVICE_KEY"].strip()),
                                          returnType="json", pageNo=page, numOfRows=100))
-                  try:
-                      with urlopen("https://apis.data.go.kr/B552584/" + path + "?" + query, timeout=12) as response:
-                          result = json.load(response)["response"]
-                      code = result["header"]["resultCode"]
-                      if code != "00":
-                          raise ValueError("API result code " + str(code))
-                      body = result["body"]
-                      items = body["items"]
-                      total = int(body["totalCount"])
-                  except HTTPError as error:
-                      raise SystemExit(f"AirKorea request failed for {path}: HTTP {error.code}") from None
-                  except (KeyError, TypeError, ValueError, OSError) as error:
-                      detail = str(error) if str(error).startswith("API result code ") else type(error).__name__
-                      raise SystemExit(f"AirKorea request failed for {path}: {detail}") from None
+                  # Retry transient transport failures without printing the API key or URL.
+                  for attempt in range(3):
+                      try:
+                          with urlopen("https://apis.data.go.kr/B552584/" + path + "?" + query, timeout=20) as response:
+                              result = json.load(response)["response"]
+                          code = result["header"]["resultCode"]
+                          if code != "00":
+                              raise ValueError("API result code " + str(code))
+                          body = result["body"]
+                          items = body["items"]
+                          total = int(body["totalCount"])
+                          break
+                      except HTTPError as error:
+                          detail = f"HTTP {error.code}"
+                          retryable = error.code == 429 or 500 <= error.code < 600
+                      except (URLError, OSError, HTTPException, TimeoutError) as error:
+                          detail = type(error).__name__
+                          retryable = True
+                      except (KeyError, TypeError, ValueError) as error:
+                          detail = str(error) if str(error).startswith("API result code ") else type(error).__name__
+                          retryable = False
+                      if not retryable or attempt == 2:
+                          raise SystemExit(f"AirKorea request failed for {path}: {detail}") from None
+                      print(f"Temporary AirKorea error for {path}: {detail}; retrying ({attempt + 1}/2)")
+                      time.sleep((2, 6)[attempt])
                   yield from items
                   if not items or page * 100 >= total:
                       return
