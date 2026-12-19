@@ -529,8 +529,8 @@
         document.getElementById('tip-photo').textContent = '일몰 분석 중…';
     }
 
-    async function fetchJson(url, signal) {
-        const response = await fetch(url, { signal });
+    async function fetchJson(url, signal, options = {}) {
+        const response = await fetch(url, { ...options, signal });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         return response.json();
     }
@@ -616,13 +616,13 @@
                     if (station) {
                         renderAirReading('pm10', station.pm10, [30, 80, 150]);
                         renderAirReading('pm25', station.pm25, [15, 35, 75]);
-                        airStatus.textContent = `${station.name} 측정소 · ${calculateHaversine(lat, lng, station.lat, station.lng).toFixed(1)} km · ${station.time.slice(0, 16).replace('T', ' ')} (한국 시각)`;
+                        airStatus.textContent = `서버에서 가져온 에어코리아 실측값 · ${station.name} 측정소 ${calculateHaversine(lat, lng, station.lat, station.lng).toFixed(1)} km · 측정 ${station.time.slice(0, 16).replace('T', ' ')} (한국 시각) · 조회 ${checkedAt()}`;
                         link.textContent = '한국환경공단 에어코리아 · 측정값';
                         link.href = 'https://www.airkorea.or.kr/web/irsttRealSearch';
                         source.hidden = false;
                         airStatus.dataset.loaded = 'true';
                         setSiteTime('air-updated-at', new Date(), deviceTimeFormat);
-                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 실측 · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
+                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 서버에서 가져온 에어코리아 실측 · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
                         return;
                     }
                 }
@@ -643,8 +643,9 @@
             } catch {
                 if (controller.signal.aborted) return;
                 if (airStatus.dataset.loaded) {
-                    airStatus.textContent = '대기질 갱신 실패 · 이전 데이터 표시 중';
-                    document.getElementById('outing-air').textContent += ' · 갱신 실패, 이전 값';
+                    if (!airStatus.textContent.startsWith('갱신 실패 · ')) airStatus.textContent = '갱신 실패 · 이 기기에 남아 있는 이전 값 · ' + airStatus.textContent;
+                    const outingAir = document.getElementById('outing-air');
+                    if (!outingAir.textContent.startsWith('갱신 실패 · ')) outingAir.textContent = '갱신 실패 · 이 기기에 남아 있는 이전 값 · ' + outingAir.textContent;
                     return;
                 }
                 renderAirReading('pm10', null, []);
@@ -662,7 +663,8 @@
         try {
             const stations = await fetchJson(
                 'https://raw.githubusercontent.com/jeongsooooo-creator/travel-information/airkorea-data/airkorea.json',
-                AbortSignal.any([signal, AbortSignal.timeout(5000)])
+                AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+                { cache: 'no-store' }
             );
             let closest = null;
             let nearestDistance = 25;
