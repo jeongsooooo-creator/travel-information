@@ -622,7 +622,7 @@
                         source.hidden = false;
                         airStatus.dataset.loaded = 'true';
                         setSiteTime('air-updated-at', new Date(), deviceTimeFormat);
-                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 서버에서 가져온 에어코리아 실측${station.via ? ' · ' + station.via + ' 경유' : ''} · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
+                        document.getElementById('outing-air').textContent = `초미세먼지 ${station.pm25} µg/m³ · 에어코리아 실측 · ${station.name} 측정소 ${calculateHaversine(lat,lng,station.lat,station.lng).toFixed(1)} km · ${station.time.slice(0,16).replace('T',' ')} 한국 시각`;
                         return;
                     }
                 }
